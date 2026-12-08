@@ -37,6 +37,8 @@
   let savedPeople = [];
   let personRows = [''];
   let personAmounts = [''];
+  let selfIndex = null;
+  let lastSavedExpense = null;
   let currentView = 'summary';
   let editingPerson = null;
   let busy = false;
@@ -144,6 +146,37 @@
     busy = true;
     button.disabled = true;
     try { await task(); } catch (e) { toast(e.message); } finally { button.disabled = false; busy = false; }
+  }
+  function openWhatsApp(text) {
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+  }
+  function legacyCopy(text) {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    try {
+      document.body.appendChild(area);
+      area.select();
+      if (!document.execCommand('copy')) throw new Error('El navegador no permitió copiar el texto.');
+    } finally {
+      area.remove();
+    }
+  }
+  async function copyForSharing(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+      else legacyCopy(text);
+    } catch (e) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try { legacyCopy(text); }
+        catch (fallbackError) { throw new Error('No se pudo copiar el texto. Intenta compartirlo por WhatsApp.'); }
+      } else {
+        throw new Error('No se pudo copiar el texto. Intenta compartirlo por WhatsApp.');
+      }
+    }
+    toast('Texto copiado. Ya puedes compartirlo.', true);
   }
 
   // ---------- Google Drive ----------
@@ -341,13 +374,13 @@
     return {
       description: $('desc').value, total: $('total').value, date: $('fecha').value,
       collected: !!$('cobrado').checked, mode: isManual() ? 'manual' : 'equal',
-      people: [...personRows], amounts: [...personAmounts], uncertain: draftUncertain,
+      people: [...personRows], amounts: [...personAmounts], selfIndex, uncertain: draftUncertain,
     };
   }
   function hasDraft(draft) {
     return !!(draft.description || draft.total || draft.date !== today() || draft.collected ||
       draft.mode !== 'equal' || draft.people.length !== 1 || draft.people.some((name) => name) ||
-      draft.amounts.some((amount) => amount));
+      draft.amounts.some((amount) => amount) || draft.selfIndex !== null);
   }
   function saveDraft() {
     const key = draftKey();
@@ -391,7 +424,9 @@
           !['equal', 'manual'].includes(draft.mode) || !Array.isArray(draft.people) ||
           !draft.people.length || draft.people.some((name) => typeof name !== 'string') ||
           !Array.isArray(draft.amounts) || draft.amounts.length !== draft.people.length ||
-          draft.amounts.some((amount) => typeof amount !== 'string') || typeof draft.uncertain !== 'boolean') {
+          draft.amounts.some((amount) => typeof amount !== 'string') || typeof draft.uncertain !== 'boolean' ||
+          (draft.selfIndex !== undefined && draft.selfIndex !== null &&
+            (!Number.isInteger(draft.selfIndex) || draft.selfIndex < 0 || draft.selfIndex >= draft.people.length))) {
         throw new Error('Borrador inválido');
       }
       $('desc').value = draft.description;
@@ -401,6 +436,7 @@
       document.querySelector(`input[name=mode][value=${draft.mode}]`).checked = true;
       personRows = draft.people;
       personAmounts = draft.amounts;
+      selfIndex = draft.selfIndex ?? null;
       draftUncertain = draft.uncertain;
       renderPeople();
       renderManual();
@@ -452,6 +488,7 @@
       `<input id="person-${i}" type="text" maxlength="120" list="savedPeople" autocomplete="off" value="${esc(name)}" placeholder="Nombre de la persona" data-person="${i}">` +
       `<button id="save-person-${i}" class="btn btn-secondary${canSavePerson(name) ? '' : ' hidden'}" type="button" data-save-person="${i}">Guardar persona</button>` +
       (personRows.length > 1 ? `<button class="btn btn-secondary btn-icon" type="button" data-remove-person="${i}" title="Eliminar persona" aria-label="Eliminar persona">×</button>` : '') +
+      `<label class="choice self-choice"><input type="checkbox" data-self="${i}" ${selfIndex === i ? 'checked' : ''}> Soy yo (usuario principal; no generar pendiente)</label>` +
       '</div>').join('');
   }
   function canSavePerson(name) {
@@ -507,6 +544,8 @@
   }
   function resetExpense() {
     draftUncertain = false;
+    selfIndex = null;
+    lastSavedExpense = null;
     draftNotice('');
     $('desc').value = '';
     $('total').value = '';
@@ -526,7 +565,7 @@
   }
   function renderManual() {
     $('manual').innerHTML = personRows.map((p, i) => p.trim() ?
-      `<label>${esc(p.trim())} <input type="number" step="0.01" min="0" autocomplete="off" data-i="${i}" value="${esc(personAmounts[i])}"></label>` : '').join('');
+      `<label>${esc(p.trim())}${selfIndex === i ? ' (yo; sin pendiente)' : ''} <input type="number" step="0.01" min="0" autocomplete="off" data-i="${i}" value="${esc(personAmounts[i])}"></label>` : '').join('');
   }
   function renderEqualPreview() {
     const manual = isManual();
@@ -546,7 +585,7 @@
     }
     $('equalPreviewHint').textContent = 'Importe estimado por persona:';
     $('equalPreviewList').innerHTML = Logic.splitEqual(total, expensePeople())
-      .map(({ persona, monto }) => `<li>${esc(persona)}: <strong>${monto.toFixed(2)}</strong></li>`).join('');
+      .map(({ persona, monto }, i) => `<li>${esc(persona)}${selfIndex === i ? ' (yo; sin pendiente)' : ''}: <strong>${monto.toFixed(2)}</strong></li>`).join('');
   }
   function badge(estado) {
     return `<span class="badge ${estado === 'Pendiente' ? 'badge-pending' : 'badge-done'}">${esc(estado)}</span>`;
@@ -603,6 +642,38 @@
         return `<tr${old ? ' class="old-payment"' : ''}><td>${esc(g.Fecha || '')}</td><td>${esc(g.Descripcion || '')}</td><td>${esc(p.Persona)}</td>` +
           `<td>${Number(p.Monto).toFixed(2)}</td><td>${badge(p.Estado)}${old ? ' <span class="badge badge-old">Al menos 1 mes pendiente</span>' : ''}</td><td>${esc(p.FechaCobro || '')}</td><td>${action}</td></tr>`;
       }).join('') || '<tr><td colspan="7">No hay pagos que coincidan con los filtros.</td></tr>') + '</tbody>';
+    const canSharePerson = exactPerson !== null &&
+      pendientes.some((payment) => payment.Estado === 'Pendiente' && personKey(payment.Persona) === personKey(exactPerson));
+    show('btnSharePersonWhatsapp', canSharePerson);
+    show('btnSharePersonCopy', canSharePerson);
+  }
+  function personPendingShareText(person) {
+    const expensesById = Object.fromEntries(gastos.map((expense) => [expense.ID, expense]));
+    const rows = pendientes.filter((payment) =>
+      payment.Estado === 'Pendiente' && personKey(payment.Persona) === personKey(person));
+    if (!rows.length) throw new Error(`No hay pendientes para ${person}.`);
+    const total = rows.reduce((sum, payment) => Logic.round2(sum + Number(payment.Monto)), 0);
+    const lines = rows.map((payment) => {
+      const expense = expensesById[payment.ID] || {};
+      return `• ${expense.Fecha || 'Sin fecha'} · ${expense.Descripcion || 'Gasto'}: ${Number(payment.Monto).toFixed(2)}`;
+    });
+    return [`Pendientes de ${person}`, ...lines, `Total pendiente: ${total.toFixed(2)}`, '', 'Control de pagos pendientes'].join('\n');
+  }
+  function savedExpenseShareText() {
+    if (!lastSavedExpense) throw new Error('No hay un pago reciente para compartir.');
+    const { descripcion, fecha, total, cobrado, parts, selfIndex: savedSelfIndex } = lastSavedExpense;
+    const breakdown = parts.map(({ persona, monto }, i) =>
+      `• ${persona}${savedSelfIndex === i ? ' (usuario principal; sin pendiente)' : ''}: ${monto.toFixed(2)}`);
+    return [
+      `Gasto registrado: ${descripcion}`,
+      `Fecha: ${fecha}`,
+      `Total: ${total.toFixed(2)}`,
+      `Estado: ${cobrado ? 'Cobrado' : 'Pendiente'}`,
+      'Reparto:',
+      ...breakdown,
+      '',
+      'Control de pagos pendientes',
+    ].join('\n');
   }
   function setFiltersVisible(visible) {
     show('paymentFilters', visible);
@@ -643,10 +714,13 @@
       : Logic.splitEqual(total, names);
     const fecha = $('fecha').value || today();
     const cobrado = $('cobrado').checked;
-    const summary = parts.map(({ persona, monto }) => `${persona}: ${monto.toFixed(2)}`).join('\n');
+    const summary = parts.map(({ persona, monto }, i) =>
+      `${persona}${selfIndex === i ? ' (yo; no se registrará como pendiente)' : ''}: ${monto.toFixed(2)}`).join('\n');
     if (!window.confirm(`¿Guardar este gasto?\n\nDescripción: ${descripcion}\nFecha: ${fecha}\nTotal: ${Logic.round2(total).toFixed(2)}\nEstado: ${cobrado ? 'Cobrado' : 'Pendiente'}\nDivisión: ${isManual() ? 'Manual' : 'Uniforme'}\n\n${summary}`)) return;
     if (draftUncertain && !window.confirm('El guardado anterior pudo haberse completado. Revisa el Excel para evitar un duplicado. ¿Confirmas que quieres guardar de nuevo?')) return;
-    const e = Logic.buildExpense({ descripcion, total, fecha, cobrado, parts });
+    const savedSelfIndex = selfIndex;
+    const payableParts = parts.filter((part, i) => savedSelfIndex !== i);
+    const e = Logic.buildExpense({ descripcion, total, fecha, cobrado, parts: payableParts });
     const wasUncertain = draftUncertain;
     draftUncertain = true;
     if (!saveDraft() && !window.confirm('No se pudo actualizar el borrador en este navegador. Si existe una copia anterior podría reaparecer; verifica el Excel antes de volver a guardarla. ¿Continuar?')) {
@@ -664,6 +738,10 @@
     render();
     const draftRemoved = removeDraft();
     resetExpense();
+    lastSavedExpense = {
+      descripcion, total: Logic.round2(total), fecha, cobrado,
+      parts: parts.map((part) => ({ ...part })), selfIndex: savedSelfIndex,
+    };
     show('expenseForm', false);
     show('expenseSaved', true);
     show('expenseActions', false);
@@ -750,6 +828,10 @@
   $('btnResetWorkbook').onclick = () => withBusy($('btnResetWorkbook'), resetWorkbook);
   $('btnDetails').onclick = () => openDetails();
   $('btnToggleFilters').onclick = () => setFiltersVisible($('paymentFilters').classList.contains('hidden'));
+  $('btnSharePersonWhatsapp').onclick = () => withBusy($('btnSharePersonWhatsapp'), () => openWhatsApp(personPendingShareText(exactPerson)));
+  $('btnSharePersonCopy').onclick = () => withBusy($('btnSharePersonCopy'), () => copyForSharing(personPendingShareText(exactPerson)));
+  $('btnShareSavedWhatsapp').onclick = () => withBusy($('btnShareSavedWhatsapp'), () => openWhatsApp(savedExpenseShareText()));
+  $('btnShareSavedCopy').onclick = () => withBusy($('btnShareSavedCopy'), () => copyForSharing(savedExpenseShareText()));
   function openPersonDetails(target) {
     const row = target.closest('[data-person-index]');
     if (!row) return;
@@ -835,8 +917,11 @@
   $('peopleRows').onclick = (ev) => {
     const { savePerson: saveIndex, removePerson } = ev.target.dataset;
     if (removePerson != null) {
-      personRows.splice(Number(removePerson), 1);
-      personAmounts.splice(Number(removePerson), 1);
+      const removedIndex = Number(removePerson);
+      personRows.splice(removedIndex, 1);
+      personAmounts.splice(removedIndex, 1);
+      if (selfIndex === removedIndex) selfIndex = null;
+      else if (selfIndex !== null && selfIndex > removedIndex) selfIndex--;
       renderPeople();
       renderManual();
       renderEqualPreview();
@@ -844,6 +929,14 @@
     } else if (saveIndex != null) {
       withBusy(ev.target, async () => { await savePerson(personRows[Number(saveIndex)]); renderPeople(); renderEqualPreview(); });
     }
+  };
+  $('peopleRows').onchange = (ev) => {
+    if (ev.target.dataset.self == null) return;
+    selfIndex = ev.target.checked ? Number(ev.target.dataset.self) : null;
+    renderPeople();
+    renderManual();
+    renderEqualPreview();
+    saveDraft();
   };
   $('manual').oninput = (ev) => {
     if (ev.target.dataset.i != null) { personAmounts[Number(ev.target.dataset.i)] = ev.target.value; saveDraft(); }

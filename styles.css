@@ -82,9 +82,11 @@ tbody tr { transition: background .15s; } tbody tr:hover { background: var(--hov
 .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .5rem .75rem; margin-bottom: 1rem; }
 .filter-summary { color: var(--muted); font-size: .875rem; margin: 0 0 .75rem; overflow-wrap: anywhere; }
 .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1rem; font-size: .85rem; }
-.person-row { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; }
+.person-row { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; flex-wrap: wrap; }
 .person-row input { flex: 1 1 160px; }
 .person-row .btn { flex-shrink: 0; }
+.self-choice { flex-basis: 100%; margin: 0; }
+.self-choice input { flex: 0 0 auto; }
 .person-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 #personForm { margin-bottom: 1rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
