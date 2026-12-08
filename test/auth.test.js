@@ -646,9 +646,11 @@ test('excluye la parte del usuario principal y permite compartir el pago guardad
   const Logic = require('../logic');
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([]), 'Gastos');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([{ Nombre: 'Alexis' }]), 'Personas');
   let bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
   let copied = '';
-  const opened = [];
+  const drawn = [];
+  let shared;
   const fetch = async (url, opts = {}) => {
     if (url.includes('userinfo')) return { ok: true, json: async () => ({ sub: '123' }) };
     if (url.includes('?q=')) return { ok: true, json: async () => ({ files: [{ id: 'id' }] }) };
@@ -656,10 +658,22 @@ test('excluye la parte del usuario principal y permite compartir el pago guardad
     return { ok: true, arrayBuffer: async () => bytes };
   };
   const app = setup({ ...activeSession, fileName: 'pagos.xlsx' }, fetch, {
-    XLSX, Logic, navigator: { clipboard: { writeText: async (text) => { copied = text; } } },
+    XLSX, Logic, File, atob, navigator: {
+      clipboard: { writeText: async (text) => { copied = text; } },
+      canShare: ({ files }) => files[0].type === 'image/png',
+      share: async (data) => { shared = data; },
+    },
   });
-  app.window.open = (...args) => opened.push(args);
+  app.document.createElement = () => ({
+    getContext: () => ({ measureText: (text) => ({ width: text.length * 10 }), fillRect() {}, fillText: (text) => drawn.push(text) }),
+    toDataURL: () => 'data:image/png;base64,cG5n',
+  });
   await flush();
+  app.element('btnManagePeople').onclick();
+  app.element('personList').onclick({ target: { dataset: { principalPerson: '0' } } });
+  await flush();
+  assert.equal(XLSX.utils.sheet_to_json(XLSX.read(bytes).Sheets.Personas)[0].Principal, 'Sí');
+  app.element('btnPeopleBack').onclick();
   app.element('btnNewExpense').onclick();
   app.element('total').value = '20';
   app.element('total').oninput();
@@ -667,8 +681,7 @@ test('excluye la parte del usuario principal y permite compartir el pago guardad
   app.element('peopleRows').oninput({ target: { dataset: { person: '0' }, value: 'Ana' } });
   app.element('btnAddPerson').onclick();
   app.element('peopleRows').oninput({ target: { dataset: { person: '1' }, value: 'Alexis' } });
-  app.element('peopleRows').onchange({ target: { dataset: { self: '1' }, checked: true } });
-  assert.equal(JSON.parse(app.preferences.get('pp_draft_123_id')).selfIndex, 1);
+  assert.equal(isHidden(app, 'principal-person-1'), false);
   assert.match(app.element('equalPreviewList').innerHTML, /Alexis \(yo; sin pendiente\): <strong>10\.00/);
   app.element('btnAdd').onclick();
   await flush();
@@ -683,8 +696,11 @@ test('excluye la parte del usuario principal y permite compartir el pago guardad
   assert.match(copied, /Alexis \(usuario principal; sin pendiente\): 10\.00/);
   app.element('btnShareSavedWhatsapp').onclick();
   await flush();
-  assert.match(opened[0][0], /^https:\/\/wa\.me\/\?text=/);
-  assert.match(decodeURIComponent(opened[0][0].split('?text=')[1]), /Ana: 10\.00/);
+  assert.equal(shared.files[0].name, 'gasto.png');
+  assert.equal(shared.files[0].type, 'image/png');
+  assert.match(drawn.join('\n'), /participantes/);
+  assert.match(drawn.join('\n'), /Ana: 10\.00/);
+  assert.match(drawn.join('\n'), /Alexis \(usuario principal; sin pendiente\): 10\.00/);
 });
 
 test('recupera borrador por cuenta y archivo, confirma salida y resume antes de guardar', async () => {
@@ -1158,6 +1174,67 @@ test('administra personas en Excel, evita duplicados y conserva pagos al elimina
   assert.equal(XLSX.utils.sheet_to_json(saved.Sheets.Pendientes)[0].Persona, 'María');
   app.element('btnPeopleBack').onclick();
   assert.match(app.element('byPerson').innerHTML, /María/);
+});
+
+test('el usuario principal se conserva por archivo, se puede cambiar, renombrar y eliminar', async () => {
+  const XLSX = require('@e965/xlsx');
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([{ Nombre: 'Ana' }, { Nombre: 'Luis' }]), 'Personas');
+  let bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+  let fail = false;
+  const fetch = async (url, opts = {}) => {
+    if (url.includes('userinfo')) return { ok: true, json: async () => ({ sub: '123' }) };
+    if (url.includes('?q=')) return { ok: true, json: async () => ({ files: [{ id: 'id' }] }) };
+    if (opts.method === 'PATCH') {
+      if (fail) throw new Error('Sin conexión');
+      bytes = opts.body;
+      return { ok: true };
+    }
+    return { ok: true, arrayBuffer: async () => bytes };
+  };
+  const app = setup({ ...activeSession, fileName: 'pagos.xlsx' }, fetch, { XLSX });
+  await flush();
+  app.element('btnManagePeople').onclick();
+  app.element('personList').onclick({ target: { dataset: { principalPerson: '0' } } });
+  await flush();
+  app.element('personList').onclick({ target: { dataset: { principalPerson: '1' } } });
+  await flush();
+  let rows = XLSX.utils.sheet_to_json(XLSX.read(bytes).Sheets.Personas);
+  assert.equal(rows[0].Principal || '', '');
+  assert.equal(rows[1].Principal, 'Sí');
+  app.element('personList').onclick({ target: { dataset: { editPerson: '1' } } });
+  app.element('personName').value = 'Luis Nuevo';
+  app.element('personForm').onsubmit({ preventDefault() {} });
+  await flush();
+  rows = XLSX.utils.sheet_to_json(XLSX.read(bytes).Sheets.Personas);
+  assert.equal(rows[1].Nombre, 'Luis Nuevo');
+  assert.equal(rows[1].Principal, 'Sí');
+  app.element('btnSettings').onclick();
+  app.element('configForm').onsubmit({ preventDefault() {} });
+  await flush();
+  app.element('btnNewExpense').onclick();
+  app.element('peopleRows').oninput({ target: { dataset: { person: '0' }, value: ' luis nuevo ' } });
+  app.element('total').value = '10';
+  app.element('total').oninput();
+  assert.match(app.element('equalPreviewList').innerHTML, /Luis Nuevo \(yo; sin pendiente\)/);
+  app.element('peopleRows').oninput({ target: { dataset: { person: '0' }, value: 'Ana' } });
+  assert.doesNotMatch(app.element('equalPreviewList').innerHTML, /sin pendiente/);
+  app.element('btnExpenseBack').onclick();
+  app.element('btnManagePeople').onclick();
+  fail = true;
+  app.element('personList').onclick({ target: { dataset: { principalPerson: '0' } } });
+  await flush();
+  assert.match(app.element('personList').innerHTML, /Luis Nuevo \(usuario principal\)/);
+  fail = false;
+  app.element('btnSettings').onclick();
+  app.element('configForm').onsubmit({ preventDefault() {} });
+  await flush();
+  app.element('btnManagePeople').onclick();
+  app.element('personList').onclick({ target: { dataset: { deletePerson: '1' } } });
+  await flush();
+  rows = XLSX.utils.sheet_to_json(XLSX.read(bytes).Sheets.Personas);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].Principal || '', '');
 });
 
 test('limpia solo cobros antiguos y conserva gastos con pagos y hojas adicionales', async () => {

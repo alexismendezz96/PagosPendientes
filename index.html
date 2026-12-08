@@ -7,10 +7,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com; style-src 'self' https://accounts.google.com; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com; img-src 'self' data: https://*.googleusercontent.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Control de pagos pendientes</title>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/logo-192.png">
-<link rel="manifest" href="manifest.webmanifest?v=1.7.0">
+<link rel="manifest" href="manifest.webmanifest?v=1.8.0">
 <link rel="apple-touch-icon" href="icons/logo-192.png">
-<link rel="stylesheet" href="styles.css?v=1.7.0">
-<script src="startup.js?v=1.7.0"></script>
+<link rel="stylesheet" href="styles.css?v=1.8.0">
+<script src="startup.js?v=1.8.0"></script>
 </head>
 <body>
 <header id="topbar" class="topbar">
@@ -86,7 +86,7 @@
         <button id="btnPersonCancel" class="btn btn-secondary hidden" type="button">Cancelar edición</button>
         <button id="btnPeopleBack" class="btn btn-secondary" type="button">Volver al resumen</button>
       </div>
-      <p class="section-description">Las personas se guardan en el Excel seleccionado. Al cambiar un nombre también se actualizan sus pagos.</p>
+      <p class="section-description">Las personas se guardan en el Excel seleccionado. Asigna un usuario principal para identificarlo automáticamente en los gastos. Al cambiar un nombre también se actualizan sus pagos.</p>
       <form id="personForm" autocomplete="off">
         <label for="personName">Nombre de la persona</label>
         <input id="personName" type="text" maxlength="120" autocomplete="off">
@@ -101,7 +101,7 @@
         <button id="btnExpenseBack" class="btn btn-secondary" type="button">Volver al resumen</button>
       </div>
       <div id="savedActions" class="view-actions hidden">
-        <button id="btnShareSavedWhatsapp" class="btn" type="button">Compartir por WhatsApp</button>
+        <button id="btnShareSavedWhatsapp" class="btn" type="button">Compartir imagen</button>
         <button id="btnShareSavedCopy" class="btn btn-secondary" type="button">Copiar para compartir</button>
         <button id="btnAnotherExpense" class="btn" type="button">Agregar otro gasto</button>
         <button id="btnSavedBack" class="btn btn-secondary" type="button">Volver al resumen</button>
@@ -117,7 +117,7 @@
       <label>Personas</label>
       <p class="hint">Escribe un nombre o elige una sugerencia de las personas guardadas.</p>
       <div id="peopleRows"></div>
-      <p class="hint">Si estás incluido en el reparto, marca tu fila como usuario principal para no generar un pendiente a tu nombre.</p>
+      <p class="hint">La persona asignada como usuario principal en Administrar personas no genera un pendiente a su nombre.</p>
       <datalist id="savedPeople"></datalist>
       <button id="btnAddPerson" class="btn btn-secondary btn-small" type="button">Agregar otra persona</button>
       <label class="choice"><input type="radio" name="mode" value="equal" autocomplete="off" checked> Dividir uniformemente</label>
@@ -164,14 +164,14 @@
 
 <footer class="site-footer">
   <span>Control de pagos pendientes · Creado por Alexis Mendez</span>
-  <span>Versión 1.7.0</span>
+  <span>Versión 1.8.0</span>
 </footer>
 
 <script src="vendor/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="config.js?v=1.7.0"></script>
-<script src="logic.js?v=1.7.0"></script>
-<script src="app.js?v=1.7.0"></script>
+<script src="config.js?v=1.8.0"></script>
+<script src="logic.js?v=1.8.0"></script>
+<script src="app.js?v=1.8.0"></script>
 <noscript><p class="startup-error">Activa JavaScript para usar esta aplicación.</p></noscript>
 </body>
 </html>
