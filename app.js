@@ -659,6 +659,54 @@
     });
     return [`Pendientes de ${person}`, ...lines, `Total pendiente: ${total.toFixed(2)}`, '', 'Control de pagos pendientes'].join('\n');
   }
+  function personPendingShareImage(person) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 720;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('No se pudo crear la imagen. Puedes copiar el texto.');
+    context.font = '26px sans-serif';
+    const lines = [];
+    for (const paragraph of personPendingShareText(person).split('\n')) {
+      let line = '';
+      for (const character of paragraph) {
+        if (context.measureText(line + character).width > 640 && line) {
+          lines.push(line);
+          if (lines.length > 200) throw new Error('El listado es demasiado largo para una imagen. Puedes copiar el texto.');
+          line = '';
+        }
+        line += character;
+      }
+      lines.push(line);
+      if (lines.length > 200) throw new Error('El listado es demasiado largo para una imagen. Puedes copiar el texto.');
+    }
+    canvas.height = 80 + lines.length * 38;
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = '#1f2937';
+    context.font = '26px sans-serif';
+    context.textBaseline = 'top';
+    lines.forEach((line, index) => context.fillText(line, 40, 40 + index * 38));
+    const data = canvas.toDataURL('image/png').split(',')[1];
+    if (!data) throw new Error('No se pudo crear la imagen. Puedes copiar el texto.');
+    const binary = atob(data);
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    return new File([bytes], 'pendientes.png', { type: 'image/png' });
+  }
+  async function sharePersonImage(person) {
+    if (!navigator.share || !navigator.canShare || typeof File === 'undefined') {
+      throw new Error('Este navegador no permite compartir imágenes. Puedes copiar el texto.');
+    }
+    const file = personPendingShareImage(person);
+    const shareData = { files: [file] };
+    if (!navigator.canShare(shareData)) {
+      throw new Error('Este navegador no permite compartir imágenes. Puedes copiar el texto.');
+    }
+    try {
+      await navigator.share(shareData);
+    } catch (error) {
+      if (error.name !== 'AbortError') throw new Error('No se pudo compartir la imagen. Puedes copiar el texto.');
+    }
+  }
   function savedExpenseShareText() {
     if (!lastSavedExpense) throw new Error('No hay un pago reciente para compartir.');
     const { descripcion, fecha, total, cobrado, parts, selfIndex: savedSelfIndex } = lastSavedExpense;
@@ -828,7 +876,7 @@
   $('btnResetWorkbook').onclick = () => withBusy($('btnResetWorkbook'), resetWorkbook);
   $('btnDetails').onclick = () => openDetails();
   $('btnToggleFilters').onclick = () => setFiltersVisible($('paymentFilters').classList.contains('hidden'));
-  $('btnSharePersonWhatsapp').onclick = () => withBusy($('btnSharePersonWhatsapp'), () => openWhatsApp(personPendingShareText(exactPerson)));
+  $('btnSharePersonWhatsapp').onclick = () => withBusy($('btnSharePersonWhatsapp'), () => sharePersonImage(exactPerson));
   $('btnSharePersonCopy').onclick = () => withBusy($('btnSharePersonCopy'), () => copyForSharing(personPendingShareText(exactPerson)));
   $('btnShareSavedWhatsapp').onclick = () => withBusy($('btnShareSavedWhatsapp'), () => openWhatsApp(savedExpenseShareText()));
   $('btnShareSavedCopy').onclick = () => withBusy($('btnShareSavedCopy'), () => copyForSharing(savedExpenseShareText()));
