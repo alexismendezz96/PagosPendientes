@@ -757,9 +757,11 @@ test('recupera borrador por cuenta y archivo, confirma salida y resume antes de 
   assert.equal(otherFile.element('desc').value, '');
 
   fileId = 'file-a';
+  storage.set('pp_draft_123_file-a', JSON.stringify({ ...JSON.parse(storage.get('pp_draft_123_file-a')), selfIndex: 1 }));
   const restored = setup({ ...activeSession, fileName: 'a.xlsx' }, fetch, { XLSX, Logic, localStorage });
   await flush();
   restored.element('btnNewExpense').onclick();
+  assert.match(restored.element('draftNotice').textContent, /antigua marca de usuario principal.*revisa la asignación/i);
   assert.equal(restored.element('desc').value, 'Cena');
   assert.equal(restored.element('fecha').value, '2026-03-15');
   assert.equal(restored.element('cobrado').checked, true);

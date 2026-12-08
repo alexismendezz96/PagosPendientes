@@ -445,9 +445,12 @@
       renderManual();
       show('manual', isManual());
       renderEqualPreview();
-      draftNotice(draftUncertain
+      const legacySelfChanged = draft.selfIndex != null && draft.selfIndex !== selfIndex();
+      draftNotice((draftUncertain
         ? 'El último guardado pudo haberse completado. Revisa el Excel antes de volver a guardar este borrador.'
-        : 'Borrador recuperado de este navegador.');
+        : 'Borrador recuperado de este navegador.') + (legacySelfChanged
+        ? ' La antigua marca de usuario principal ya no se usa; revisa la asignación en Administrar personas antes de guardar.'
+        : ''));
     } catch (e) {
       draftNotice('No se pudo recuperar el borrador de este navegador.');
     }
