@@ -972,7 +972,7 @@ test('identifica personas guardadas y pendientes antiguos en resumen y detalle',
   assert.match(app.element('byPerson').innerHTML, /Ver pendientes de Luis\. Persona guardada/);
 });
 
-test('comparte por WhatsApp o copia el listado completo de pendientes de una persona', async () => {
+test('comparte una imagen o copia el listado completo de pendientes de una persona', async () => {
   const XLSX = require('@e965/xlsx');
   const Logic = require('../logic');
   const wb = XLSX.utils.book_new();
@@ -988,16 +988,37 @@ test('comparte por WhatsApp o copia el listado completo de pendientes de una per
   ]), 'Pendientes');
   const bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
   let copied = '';
-  const opened = [];
+  const drawn = [];
+  let shared;
+  let shareAllowed = true;
+  let shareError;
+  const navigator = {
+    clipboard: { writeText: async (text) => { copied = text; } },
+    canShare: ({ files }) => shareAllowed && files[0].type === 'image/png',
+    share: (data) => {
+      shared = data;
+      return shareError ? Promise.reject(shareError) : Promise.resolve();
+    },
+  };
   const fetch = async (url) => {
     if (url.includes('userinfo')) return { ok: true, json: async () => ({ sub: '123' }) };
     if (url.includes('?q=')) return { ok: true, json: async () => ({ files: [{ id: 'id' }] }) };
     return { ok: true, arrayBuffer: async () => bytes };
   };
   const app = setup({ ...activeSession, fileName: 'pagos.xlsx' }, fetch, {
-    XLSX, Logic, navigator: { clipboard: { writeText: async (text) => { copied = text; } } },
+    XLSX, Logic, navigator, File, atob,
   });
-  app.window.open = (...args) => opened.push(args);
+  app.document.createElement = (tag) => {
+    assert.equal(tag, 'canvas');
+    return {
+      getContext: () => ({
+        measureText: (text) => ({ width: text.length * 10 }),
+        fillRect() {},
+        fillText: (text) => drawn.push(text),
+      }),
+      toDataURL: () => 'data:image/png;base64,cG5n',
+    };
+  };
   await flush();
   app.element('byPerson').onclick({ target: { closest: () => ({ dataset: { personIndex: '0' } }) } });
   assert.equal(isHidden(app, 'btnSharePersonCopy'), false);
@@ -1008,9 +1029,68 @@ test('comparte por WhatsApp o copia el listado completo de pendientes de una per
   assert.match(copied, /Taxi: 5\.00/);
   assert.match(copied, /Total pendiente: 15\.00/);
   assert.doesNotMatch(copied, /Otro|Luis/);
+  app.element('filterFrom').value = '2026-10-02';
+  app.element('filterFrom').oninput();
+  assert.equal(app.element('detailTotal').textContent, '5.00');
+  app.element('btnSharePersonWhatsapp').onclick();
+  assert.equal(shared.files[0].name, 'pendientes.png');
+  assert.equal(shared.files[0].type, 'image/png');
+  assert.match(drawn.join('\n'), /Pendientes de Ana/);
+  assert.match(drawn.join('\n'), /Almuerzo: 10\.00/);
+  assert.match(drawn.join('\n'), /Taxi: 5\.00/);
+  assert.match(drawn.join('\n'), /Total pendiente: 15\.00/);
+  assert.doesNotMatch(drawn.join('\n'), /Otro|Luis/);
+  await flush();
+  shareAllowed = false;
+  shared = null;
   app.element('btnSharePersonWhatsapp').onclick();
   await flush();
-  assert.match(decodeURIComponent(opened[0][0].split('?text=')[1]), /Total pendiente: 15\.00/);
+  assert.equal(shared, null);
+  assert.match(app.element('msg').textContent, /no permite compartir imágenes.*copiar el texto/i);
+  shareAllowed = true;
+  shareError = { name: 'AbortError' };
+  app.element('msg').textContent = '';
+  app.element('btnSharePersonWhatsapp').onclick();
+  await flush();
+  assert.equal(app.element('msg').textContent, '');
+  shareError = { name: 'NotAllowedError' };
+  app.element('btnSharePersonWhatsapp').onclick();
+  await flush();
+  assert.match(app.element('msg').textContent, /no se pudo compartir la imagen.*copiar el texto/i);
+  delete navigator.share;
+  app.element('btnSharePersonWhatsapp').onclick();
+  await flush();
+  assert.match(app.element('msg').textContent, /no permite compartir imágenes.*copiar el texto/i);
+});
+
+test('no comparte una imagen incompleta si el listado es demasiado largo', async () => {
+  const XLSX = require('@e965/xlsx');
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
+    { ID: 'a', Fecha: '2026-10-01', Descripcion: 'x'.repeat(14000) },
+  ]), 'Gastos');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
+    { ID: 'a', Persona: 'Ana', Monto: 10, Estado: 'Pendiente' },
+  ]), 'Pendientes');
+  const bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+  let shared = false;
+  const fetch = async (url) => {
+    if (url.includes('userinfo')) return { ok: true, json: async () => ({ sub: '123' }) };
+    if (url.includes('?q=')) return { ok: true, json: async () => ({ files: [{ id: 'id' }] }) };
+    return { ok: true, arrayBuffer: async () => bytes };
+  };
+  const app = setup({ ...activeSession, fileName: 'pagos.xlsx' }, fetch, {
+    XLSX, File, atob, navigator: { canShare: () => true, share: () => { shared = true; } },
+  });
+  app.document.createElement = () => ({
+    getContext: () => ({ measureText: (text) => ({ width: text.length * 10 }) }),
+  });
+  await flush();
+  app.element('byPerson').onclick({ target: { closest: () => ({ dataset: { personIndex: '0' } }) } });
+  app.element('btnSharePersonWhatsapp').onclick();
+  await flush();
+  assert.equal(shared, false);
+  assert.match(app.element('msg').textContent, /demasiado largo.*copiar el texto/i);
 });
 
 test('administra personas en Excel, evita duplicados y conserva pagos al eliminar', async () => {
