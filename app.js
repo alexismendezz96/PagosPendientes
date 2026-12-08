@@ -35,9 +35,9 @@
   let exactPerson = null;
   let detailPage = 0;
   let savedPeople = [];
+  let principalPerson = '';
   let personRows = [''];
   let personAmounts = [''];
-  let selfIndex = null;
   let lastSavedExpense = null;
   let currentView = 'summary';
   let editingPerson = null;
@@ -86,6 +86,7 @@
     saveUncertain = false;
     sessionStorage.removeItem(SESSION_KEY);
     savedPeople = [];
+    principalPerson = '';
     renderSavedPeople();
     resetExpense();
     $('userName').textContent = '';
@@ -146,9 +147,6 @@
     busy = true;
     button.disabled = true;
     try { await task(); } catch (e) { toast(e.message); } finally { button.disabled = false; busy = false; }
-  }
-  function openWhatsApp(text) {
-    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
   }
   function legacyCopy(text) {
     const area = document.createElement('textarea');
@@ -227,7 +225,7 @@
     };
     replace('Gastos', gastos, ['ID', 'Fecha', 'Descripcion', 'Total']);
     replace('Pendientes', pendientes, ['ID', 'Persona', 'Monto', 'Estado', 'FechaCobro']);
-    replace('Personas', savedPeople.map((name) => ({ Nombre: name })), ['Nombre']);
+    replace('Personas', savedPeople.map((name) => ({ Nombre: name, Principal: personKey(name) === personKey(principalPerson) ? 'Sí' : '' })), ['Nombre', 'Principal']);
     return wb;
   }
   async function saveFile() {
@@ -253,7 +251,10 @@
     gastos = rows('Gastos');
     pendientes = rows('Pendientes');
     pendientes.forEach((p) => { p.Monto = Number(p.Monto); });
-    savedPeople = rows('Personas').map((row) => String(row.Nombre || '').trim()).filter(Boolean);
+    const personRecords = rows('Personas');
+    savedPeople = personRecords.map((row) => String(row.Nombre || '').trim()).filter(Boolean);
+    const principal = personRecords.find((row) => String(row.Principal || '').trim().toLowerCase() === 'sí' && String(row.Nombre || '').trim());
+    principalPerson = principal ? String(principal.Nombre).trim() : '';
     workbook = wb;
     saveUncertain = false;
   }
@@ -261,7 +262,7 @@
   // Abre (o crea si no existe) el archivo configurado y muestra la app.
   async function openWorkbook(fileName) {
     requireXlsx();
-    const previous = { fileName: session.fileName, fileId: session.fileId, gastos, pendientes, savedPeople, workbook, saveUncertain };
+    const previous = { fileName: session.fileName, fileId: session.fileId, gastos, pendientes, savedPeople, principalPerson, workbook, saveUncertain };
     let migrationWarning = '';
     try {
       session.fileName = fileName;
@@ -272,6 +273,7 @@
         gastos = [];
         pendientes = [];
         savedPeople = [];
+        principalPerson = '';
         workbook = null;
         saveUncertain = false;
         session.fileId = await createFile(fileName);
@@ -286,6 +288,7 @@
         gastos = previous.gastos;
         pendientes = previous.pendientes;
         savedPeople = previous.savedPeople;
+        principalPerson = previous.principalPerson;
         workbook = previous.workbook;
         saveUncertain = saveUncertain || previous.saveUncertain;
       }
@@ -363,6 +366,7 @@
   const isManual = () => document.querySelector('input[name=mode]:checked').value === 'manual';
 
   const personKey = (name) => Logic.personKey(name);
+  const selfIndex = () => principalPerson ? personRows.findIndex((name) => personKey(name) === personKey(principalPerson)) : -1;
   const expensePeople = () => people().map((name) => savedPeople.find((saved) => personKey(saved) === personKey(name)) || name);
   const draftKey = () => session.googleSub && session.fileId
     ? DRAFT_KEY_PREFIX + session.googleSub + '_' + session.fileId : null;
@@ -374,13 +378,13 @@
     return {
       description: $('desc').value, total: $('total').value, date: $('fecha').value,
       collected: !!$('cobrado').checked, mode: isManual() ? 'manual' : 'equal',
-      people: [...personRows], amounts: [...personAmounts], selfIndex, uncertain: draftUncertain,
+      people: [...personRows], amounts: [...personAmounts], uncertain: draftUncertain,
     };
   }
   function hasDraft(draft) {
     return !!(draft.description || draft.total || draft.date !== today() || draft.collected ||
       draft.mode !== 'equal' || draft.people.length !== 1 || draft.people.some((name) => name) ||
-      draft.amounts.some((amount) => amount) || draft.selfIndex !== null);
+      draft.amounts.some((amount) => amount));
   }
   function saveDraft() {
     const key = draftKey();
@@ -436,15 +440,17 @@
       document.querySelector(`input[name=mode][value=${draft.mode}]`).checked = true;
       personRows = draft.people;
       personAmounts = draft.amounts;
-      selfIndex = draft.selfIndex ?? null;
       draftUncertain = draft.uncertain;
       renderPeople();
       renderManual();
       show('manual', isManual());
       renderEqualPreview();
-      draftNotice(draftUncertain
+      const legacySelfChanged = draft.selfIndex != null && draft.selfIndex !== selfIndex();
+      draftNotice((draftUncertain
         ? 'El último guardado pudo haberse completado. Revisa el Excel antes de volver a guardar este borrador.'
-        : 'Borrador recuperado de este navegador.');
+        : 'Borrador recuperado de este navegador.') + (legacySelfChanged
+        ? ' La antigua marca de usuario principal ya no se usa; revisa la asignación en Administrar personas antes de guardar.'
+        : ''));
     } catch (e) {
       draftNotice('No se pudo recuperar el borrador de este navegador.');
     }
@@ -488,7 +494,7 @@
       `<input id="person-${i}" type="text" maxlength="120" list="savedPeople" autocomplete="off" value="${esc(name)}" placeholder="Nombre de la persona" data-person="${i}">` +
       `<button id="save-person-${i}" class="btn btn-secondary${canSavePerson(name) ? '' : ' hidden'}" type="button" data-save-person="${i}">Guardar persona</button>` +
       (personRows.length > 1 ? `<button class="btn btn-secondary btn-icon" type="button" data-remove-person="${i}" title="Eliminar persona" aria-label="Eliminar persona">×</button>` : '') +
-      `<label class="choice self-choice"><input type="checkbox" data-self="${i}" ${selfIndex === i ? 'checked' : ''}> Soy yo (usuario principal; no generar pendiente)</label>` +
+      `<span id="principal-person-${i}" class="hint${selfIndex() === i ? '' : ' hidden'}">Usuario principal; sin pendiente</span>` +
       '</div>').join('');
   }
   function canSavePerson(name) {
@@ -496,7 +502,7 @@
   }
   function renderPersonManager() {
     $('personList').innerHTML = '<thead><tr><th>Persona</th><th>Acciones</th></tr></thead><tbody>' +
-      (savedPeople.map((name, i) => `<tr><td>${esc(name)}</td><td><div class="person-actions"><button type="button" class="btn btn-secondary btn-small" data-edit-person="${i}">Modificar</button><button type="button" class="btn btn-secondary btn-small" data-delete-person="${i}">Eliminar</button></div></td></tr>`).join('') ||
+      (savedPeople.map((name, i) => `<tr><td>${esc(name)}${personKey(name) === personKey(principalPerson) ? ' (usuario principal)' : ''}</td><td><div class="person-actions"><button type="button" class="btn btn-secondary btn-small" data-principal-person="${i}">${personKey(name) === personKey(principalPerson) ? 'Quitar principal' : 'Asignar principal'}</button><button type="button" class="btn btn-secondary btn-small" data-edit-person="${i}">Modificar</button><button type="button" class="btn btn-secondary btn-small" data-delete-person="${i}">Eliminar</button></div></td></tr>`).join('') ||
       '<tr><td colspan="2">No hay personas guardadas.</td></tr>') + '</tbody>';
   }
   function resetPersonEditor() {
@@ -512,14 +518,16 @@
     if (savedPeople.some((p, i) => i !== index && personKey(p) === personKey(name))) throw new Error('La persona ya está registrada.');
     const previousPeople = savedPeople;
     const previousPayments = pendientes;
+    const previousPrincipal = principalPerson;
     if (index === null) savedPeople = [...savedPeople, name];
     else {
       const original = savedPeople[index];
+      if (personKey(original) === personKey(principalPerson)) principalPerson = name;
       savedPeople = savedPeople.map((p, i) => i === index ? name : p);
       pendientes = pendientes.map((p) => personKey(String(p.Persona || '')) === personKey(original) ? { ...p, Persona: name } : p);
     }
     try { await saveFile(); }
-    catch (e) { savedPeople = previousPeople; pendientes = previousPayments; throw e; }
+    catch (e) { savedPeople = previousPeople; pendientes = previousPayments; principalPerson = previousPrincipal; throw e; }
     if (index !== null && exactPerson !== null && personKey(exactPerson) === personKey(previousPeople[index])) {
       exactPerson = name;
       $('filterPerson').value = name;
@@ -533,18 +541,27 @@
     const name = savedPeople[index];
     if (!window.confirm(`¿Eliminar a ${name} de las personas guardadas? Sus pagos no se eliminarán.`)) return;
     const previous = savedPeople;
+    const previousPrincipal = principalPerson;
     savedPeople = savedPeople.filter((_, i) => i !== index);
+    if (personKey(name) === personKey(principalPerson)) principalPerson = '';
     try { await saveFile(); }
-    catch (e) { savedPeople = previous; throw e; }
+    catch (e) { savedPeople = previous; principalPerson = previousPrincipal; throw e; }
     resetPersonEditor();
     renderSavedPeople();
     renderPersonManager();
     render();
     toast('Persona eliminada de la lista guardada.', true);
   }
+  async function setPrincipalPerson(index) {
+    const previous = principalPerson;
+    principalPerson = personKey(savedPeople[index]) === personKey(principalPerson) ? '' : savedPeople[index];
+    try { await saveFile(); }
+    catch (e) { principalPerson = previous; throw e; }
+    renderPersonManager();
+    toast('Usuario principal actualizado en el Excel.', true);
+  }
   function resetExpense() {
     draftUncertain = false;
-    selfIndex = null;
     lastSavedExpense = null;
     draftNotice('');
     $('desc').value = '';
@@ -565,7 +582,7 @@
   }
   function renderManual() {
     $('manual').innerHTML = personRows.map((p, i) => p.trim() ?
-      `<label>${esc(p.trim())}${selfIndex === i ? ' (yo; sin pendiente)' : ''} <input type="number" step="0.01" min="0" autocomplete="off" data-i="${i}" value="${esc(personAmounts[i])}"></label>` : '').join('');
+      `<label>${esc(p.trim())}${selfIndex() === i ? ' (yo; sin pendiente)' : ''} <input type="number" step="0.01" min="0" autocomplete="off" data-i="${i}" value="${esc(personAmounts[i])}"></label>` : '').join('');
   }
   function renderEqualPreview() {
     const manual = isManual();
@@ -585,7 +602,7 @@
     }
     $('equalPreviewHint').textContent = 'Importe estimado por persona:';
     $('equalPreviewList').innerHTML = Logic.splitEqual(total, expensePeople())
-      .map(({ persona, monto }, i) => `<li>${esc(persona)}${selfIndex === i ? ' (yo; sin pendiente)' : ''}: <strong>${monto.toFixed(2)}</strong></li>`).join('');
+      .map(({ persona, monto }, i) => `<li>${esc(persona)}${selfIndex() === i ? ' (yo; sin pendiente)' : ''}: <strong>${monto.toFixed(2)}</strong></li>`).join('');
   }
   function badge(estado) {
     return `<span class="badge ${estado === 'Pendiente' ? 'badge-pending' : 'badge-done'}">${esc(estado)}</span>`;
@@ -659,14 +676,14 @@
     });
     return [`Pendientes de ${person}`, ...lines, `Total pendiente: ${total.toFixed(2)}`, '', 'Control de pagos pendientes'].join('\n');
   }
-  function personPendingShareImage(person) {
+  function shareImageFile(text, filename) {
     const canvas = document.createElement('canvas');
     canvas.width = 720;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('No se pudo crear la imagen. Puedes copiar el texto.');
     context.font = '26px sans-serif';
     const lines = [];
-    for (const paragraph of personPendingShareText(person).split('\n')) {
+    for (const paragraph of text.split('\n')) {
       let line = '';
       for (const character of paragraph) {
         if (context.measureText(line + character).width > 640 && line) {
@@ -690,13 +707,13 @@
     if (!data) throw new Error('No se pudo crear la imagen. Puedes copiar el texto.');
     const binary = atob(data);
     const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-    return new File([bytes], 'pendientes.png', { type: 'image/png' });
+    return new File([bytes], filename, { type: 'image/png' });
   }
-  async function sharePersonImage(person) {
+  async function shareImage(text, filename) {
     if (!navigator.share || !navigator.canShare || typeof File === 'undefined') {
       throw new Error('Este navegador no permite compartir imágenes. Puedes copiar el texto.');
     }
-    const file = personPendingShareImage(person);
+    const file = shareImageFile(text, filename);
     const shareData = { files: [file] };
     if (!navigator.canShare(shareData)) {
       throw new Error('Este navegador no permite compartir imágenes. Puedes copiar el texto.');
@@ -713,6 +730,7 @@
     const breakdown = parts.map(({ persona, monto }, i) =>
       `• ${persona}${savedSelfIndex === i ? ' (usuario principal; sin pendiente)' : ''}: ${monto.toFixed(2)}`);
     return [
+      'Hola, comparto el detalle del gasto entre los participantes:',
       `Gasto registrado: ${descripcion}`,
       `Fecha: ${fecha}`,
       `Total: ${total.toFixed(2)}`,
@@ -763,10 +781,10 @@
     const fecha = $('fecha').value || today();
     const cobrado = $('cobrado').checked;
     const summary = parts.map(({ persona, monto }, i) =>
-      `${persona}${selfIndex === i ? ' (yo; no se registrará como pendiente)' : ''}: ${monto.toFixed(2)}`).join('\n');
+      `${persona}${selfIndex() === i ? ' (yo; no se registrará como pendiente)' : ''}: ${monto.toFixed(2)}`).join('\n');
     if (!window.confirm(`¿Guardar este gasto?\n\nDescripción: ${descripcion}\nFecha: ${fecha}\nTotal: ${Logic.round2(total).toFixed(2)}\nEstado: ${cobrado ? 'Cobrado' : 'Pendiente'}\nDivisión: ${isManual() ? 'Manual' : 'Uniforme'}\n\n${summary}`)) return;
     if (draftUncertain && !window.confirm('El guardado anterior pudo haberse completado. Revisa el Excel para evitar un duplicado. ¿Confirmas que quieres guardar de nuevo?')) return;
-    const savedSelfIndex = selfIndex;
+    const savedSelfIndex = selfIndex();
     const payableParts = parts.filter((part, i) => savedSelfIndex !== i);
     const e = Logic.buildExpense({ descripcion, total, fecha, cobrado, parts: payableParts });
     const wasUncertain = draftUncertain;
@@ -837,11 +855,13 @@
     const previousExpenses = gastos;
     const previousPayments = pendientes;
     const previousPeople = savedPeople;
+    const previousPrincipal = principalPerson;
     gastos = [];
     pendientes = [];
     savedPeople = [];
+    principalPerson = '';
     try { await saveFile(); }
-    catch (e) { gastos = previousExpenses; pendientes = previousPayments; savedPeople = previousPeople; throw e; }
+    catch (e) { gastos = previousExpenses; pendientes = previousPayments; savedPeople = previousPeople; principalPerson = previousPrincipal; throw e; }
     exactPerson = null;
     detailPage = 0;
     $('filterPerson').value = '';
@@ -876,9 +896,9 @@
   $('btnResetWorkbook').onclick = () => withBusy($('btnResetWorkbook'), resetWorkbook);
   $('btnDetails').onclick = () => openDetails();
   $('btnToggleFilters').onclick = () => setFiltersVisible($('paymentFilters').classList.contains('hidden'));
-  $('btnSharePersonWhatsapp').onclick = () => withBusy($('btnSharePersonWhatsapp'), () => sharePersonImage(exactPerson));
+  $('btnSharePersonWhatsapp').onclick = () => withBusy($('btnSharePersonWhatsapp'), () => shareImage(personPendingShareText(exactPerson), 'pendientes.png'));
   $('btnSharePersonCopy').onclick = () => withBusy($('btnSharePersonCopy'), () => copyForSharing(personPendingShareText(exactPerson)));
-  $('btnShareSavedWhatsapp').onclick = () => withBusy($('btnShareSavedWhatsapp'), () => openWhatsApp(savedExpenseShareText()));
+  $('btnShareSavedWhatsapp').onclick = () => withBusy($('btnShareSavedWhatsapp'), () => shareImage(savedExpenseShareText(), 'gasto.png'));
   $('btnShareSavedCopy').onclick = () => withBusy($('btnShareSavedCopy'), () => copyForSharing(savedExpenseShareText()));
   function openPersonDetails(target) {
     const row = target.closest('[data-person-index]');
@@ -924,7 +944,7 @@
     withBusy($('btnPersonSave'), async () => { await savePerson($('personName').value, editingPerson); resetPersonEditor(); });
   };
   $('personList').onclick = (ev) => {
-    const { editPerson, deletePerson: removePerson } = ev.target.dataset;
+    const { editPerson, deletePerson: removePerson, principalPerson: principalIndex } = ev.target.dataset;
     if (editPerson != null) {
       editingPerson = Number(editPerson);
       $('personName').value = savedPeople[editingPerson];
@@ -932,6 +952,7 @@
       show('btnPersonCancel', true);
       $('personName').focus();
     } else if (removePerson != null) withBusy(ev.target, () => deletePerson(Number(removePerson)));
+    else if (principalIndex != null) withBusy(ev.target, () => setPrincipalPerson(Number(principalIndex)));
   };
   $('btnDetailsBack').onclick = () => showAppView('summary');
   $('btnExpenseBack').onclick = () => {
@@ -958,6 +979,7 @@
     const index = Number(ev.target.dataset.person);
     personRows[index] = ev.target.value;
     show('save-person-' + index, canSavePerson(ev.target.value));
+    show('principal-person-' + index, selfIndex() === index);
     renderManual();
     renderEqualPreview();
     saveDraft();
@@ -968,8 +990,6 @@
       const removedIndex = Number(removePerson);
       personRows.splice(removedIndex, 1);
       personAmounts.splice(removedIndex, 1);
-      if (selfIndex === removedIndex) selfIndex = null;
-      else if (selfIndex !== null && selfIndex > removedIndex) selfIndex--;
       renderPeople();
       renderManual();
       renderEqualPreview();
@@ -977,14 +997,6 @@
     } else if (saveIndex != null) {
       withBusy(ev.target, async () => { await savePerson(personRows[Number(saveIndex)]); renderPeople(); renderEqualPreview(); });
     }
-  };
-  $('peopleRows').onchange = (ev) => {
-    if (ev.target.dataset.self == null) return;
-    selfIndex = ev.target.checked ? Number(ev.target.dataset.self) : null;
-    renderPeople();
-    renderManual();
-    renderEqualPreview();
-    saveDraft();
   };
   $('manual').oninput = (ev) => {
     if (ev.target.dataset.i != null) { personAmounts[Number(ev.target.dataset.i)] = ev.target.value; saveDraft(); }

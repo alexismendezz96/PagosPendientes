@@ -1,9 +1,9 @@
 'use strict';
 
-const CACHE = 'pagos-shell-v27';
-const SHELL = ['./', 'index.html', 'styles.css?v=1.7.0', 'startup.js?v=1.7.0',
-  'config.js?v=1.7.0', 'logic.js?v=1.7.0', 'app.js?v=1.7.0',
-  'manifest.webmanifest?v=1.7.0', 'icons/logo-192.png', 'icons/logo-512.png',
+const CACHE = 'pagos-shell-v28';
+const SHELL = ['./', 'index.html', 'styles.css?v=1.8.0', 'startup.js?v=1.8.0',
+  'config.js?v=1.8.0', 'logic.js?v=1.8.0', 'app.js?v=1.8.0',
+  'manifest.webmanifest?v=1.8.0', 'icons/logo-192.png', 'icons/logo-512.png',
   'vendor/xlsx.full.min.js'];
 
 self.addEventListener('install', (event) => {
