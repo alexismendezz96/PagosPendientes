@@ -641,6 +641,52 @@ test('previsualiza el reparto uniforme y coincide con los importes guardados', a
   assert.match(app.element('equalPreviewHint').textContent, /total válido/);
 });
 
+test('excluye la parte del usuario principal y permite compartir el pago guardado', async () => {
+  const XLSX = require('@e965/xlsx');
+  const Logic = require('../logic');
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([]), 'Gastos');
+  let bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+  let copied = '';
+  const opened = [];
+  const fetch = async (url, opts = {}) => {
+    if (url.includes('userinfo')) return { ok: true, json: async () => ({ sub: '123' }) };
+    if (url.includes('?q=')) return { ok: true, json: async () => ({ files: [{ id: 'id' }] }) };
+    if (opts.method === 'PATCH') { bytes = opts.body; return { ok: true }; }
+    return { ok: true, arrayBuffer: async () => bytes };
+  };
+  const app = setup({ ...activeSession, fileName: 'pagos.xlsx' }, fetch, {
+    XLSX, Logic, navigator: { clipboard: { writeText: async (text) => { copied = text; } } },
+  });
+  app.window.open = (...args) => opened.push(args);
+  await flush();
+  app.element('btnNewExpense').onclick();
+  app.element('total').value = '20';
+  app.element('total').oninput();
+  app.element('desc').value = 'Almuerzo';
+  app.element('peopleRows').oninput({ target: { dataset: { person: '0' }, value: 'Ana' } });
+  app.element('btnAddPerson').onclick();
+  app.element('peopleRows').oninput({ target: { dataset: { person: '1' }, value: 'Alexis' } });
+  app.element('peopleRows').onchange({ target: { dataset: { self: '1' }, checked: true } });
+  assert.equal(JSON.parse(app.preferences.get('pp_draft_123_id')).selfIndex, 1);
+  assert.match(app.element('equalPreviewList').innerHTML, /Alexis \(yo; sin pendiente\): <strong>10\.00/);
+  app.element('btnAdd').onclick();
+  await flush();
+
+  const saved = XLSX.read(bytes);
+  const rows = XLSX.utils.sheet_to_json(saved.Sheets.Pendientes);
+  assert.deepEqual(rows.map((row) => [row.Persona, row.Monto]), [['Ana', 10]]);
+  assert.equal(app.element('pendingTotal').textContent, '10.00');
+  app.element('btnShareSavedCopy').onclick();
+  await flush();
+  assert.match(copied, /Gasto registrado: Almuerzo/);
+  assert.match(copied, /Alexis \(usuario principal; sin pendiente\): 10\.00/);
+  app.element('btnShareSavedWhatsapp').onclick();
+  await flush();
+  assert.match(opened[0][0], /^https:\/\/wa\.me\/\?text=/);
+  assert.match(decodeURIComponent(opened[0][0].split('?text=')[1]), /Ana: 10\.00/);
+});
+
 test('recupera borrador por cuenta y archivo, confirma salida y resume antes de guardar', async () => {
   const XLSX = require('@e965/xlsx');
   const Logic = require('../logic');
@@ -924,6 +970,47 @@ test('identifica personas guardadas y pendientes antiguos en resumen y detalle',
   app.element('personForm').onsubmit({ preventDefault() {} });
   await flush();
   assert.match(app.element('byPerson').innerHTML, /Ver pendientes de Luis\. Persona guardada/);
+});
+
+test('comparte por WhatsApp o copia el listado completo de pendientes de una persona', async () => {
+  const XLSX = require('@e965/xlsx');
+  const Logic = require('../logic');
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
+    { ID: 'a', Fecha: '2026-10-01', Descripcion: 'Almuerzo' },
+    { ID: 'b', Fecha: '2026-10-02', Descripcion: 'Taxi' },
+    { ID: 'c', Fecha: '2026-10-03', Descripcion: 'Otro' },
+  ]), 'Gastos');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
+    { ID: 'a', Persona: 'Ana', Monto: 10, Estado: 'Pendiente' },
+    { ID: 'b', Persona: 'Ana', Monto: 5, Estado: 'Pendiente' },
+    { ID: 'c', Persona: 'Luis', Monto: 7, Estado: 'Pendiente' },
+  ]), 'Pendientes');
+  const bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+  let copied = '';
+  const opened = [];
+  const fetch = async (url) => {
+    if (url.includes('userinfo')) return { ok: true, json: async () => ({ sub: '123' }) };
+    if (url.includes('?q=')) return { ok: true, json: async () => ({ files: [{ id: 'id' }] }) };
+    return { ok: true, arrayBuffer: async () => bytes };
+  };
+  const app = setup({ ...activeSession, fileName: 'pagos.xlsx' }, fetch, {
+    XLSX, Logic, navigator: { clipboard: { writeText: async (text) => { copied = text; } } },
+  });
+  app.window.open = (...args) => opened.push(args);
+  await flush();
+  app.element('byPerson').onclick({ target: { closest: () => ({ dataset: { personIndex: '0' } }) } });
+  assert.equal(isHidden(app, 'btnSharePersonCopy'), false);
+  app.element('btnSharePersonCopy').onclick();
+  await flush();
+  assert.match(copied, /Pendientes de Ana/);
+  assert.match(copied, /Almuerzo: 10\.00/);
+  assert.match(copied, /Taxi: 5\.00/);
+  assert.match(copied, /Total pendiente: 15\.00/);
+  assert.doesNotMatch(copied, /Otro|Luis/);
+  app.element('btnSharePersonWhatsapp').onclick();
+  await flush();
+  assert.match(decodeURIComponent(opened[0][0].split('?text=')[1]), /Total pendiente: 15\.00/);
 });
 
 test('administra personas en Excel, evita duplicados y conserva pagos al eliminar', async () => {
